@@ -1,0 +1,17 @@
+# YOLO11 数据集配置 - 桌面小云台激光接收器
+# 复制此文件并根据你的数据集路径修改
+
+# 训练集图片路径
+train: /home/zzx/Documents/trae_projects/desktop_gimbal/dataset/train/images
+
+# 验证集图片路径
+val: /home/zzx/Documents/trae_projects/desktop_gimbal/dataset/val/images
+
+# 类别数 (红/蓝/击中后变紫)
+nc: 3
+
+# 类别名称
+names:
+  0: red
+  1: blue
+  2: purple

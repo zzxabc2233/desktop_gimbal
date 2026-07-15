@@ -1,0 +1,6 @@
+train: /home/zzx/red-blue-purple.v3i.yolov11/train/images
+val: /home/zzx/red-blue-purple.v3i.yolov11/valid/images
+test: /home/zzx/red-blue-purple.v3i.yolov11/test/images
+
+nc: 3
+names: ['blue', 'purple', 'red']
