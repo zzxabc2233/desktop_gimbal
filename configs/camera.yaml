@@ -1,0 +1,4 @@
+camera_name: "galaxy"
+exposure_ms: 2
+gain: 10.0
+vid_pid: ""

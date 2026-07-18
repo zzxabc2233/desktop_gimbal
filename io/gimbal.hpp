@@ -4,68 +4,93 @@
 #include <Eigen/Geometry>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include "serial/serial.h"
+#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {
 
-/// @brief 桌面小云台串口通信
-///
-/// 协议（与电控约定，可调整）：
-///   上位机 → 云台:  "Y<yaw_deg> P<pitch_deg>\n"  例: "Y12.5 P-3.2\n"
-///   云台 → 上位机:  "OK\n" 或 "ERR\n"
-///
-/// yaw/pitch 为绝对角度(degree)，云台自行限位与平滑。
+struct __attribute__((packed)) GimbalToVision
+{
+  uint8_t head[2] = {0x5A, 0xA5};
+  uint8_t mode;
+  float q[4];
+  float yaw, yaw_vel;
+  float pitch, pitch_vel;
+  float bullet_speed;
+  uint16_t bullet_count;
+  uint8_t tail[2] = {0x7F, 0xFE};
+};
+
+struct __attribute__((packed)) VisionToGimbal
+{
+  uint8_t head[2] = {0x5A, 0xA5};
+  uint8_t mode;
+  float yaw, yaw_vel, yaw_acc;
+  float pitch, pitch_vel, pitch_acc;
+  uint8_t tail[2] = {0x7F, 0xFE};
+};
+
+enum class GimbalMode { IDLE, AUTO_AIM, SMALL_BUFF, BIG_BUFF };
+
+struct GimbalState
+{
+  float yaw = 0, yaw_vel = 0;
+  float pitch = 0, pitch_vel = 0;
+  float bullet_speed = 0;
+  uint16_t bullet_count = 0;
+};
+
 class Gimbal
 {
 public:
-  struct State
-  {
-    double yaw = 0;     // 当前 yaw (rad)
-    double pitch = 0;   // 当前 pitch (rad)
-    bool valid = false;
-  };
-
-  /// @param config_path YAML 配置文件
-  ///   需包含: com_port (串口路径), baudrate (默认115200)
   explicit Gimbal(const std::string & config_path);
-
   ~Gimbal();
 
-  /// @brief 获取当前云台角度 (rad)
-  State state() const;
-
-  /// @brief 发送目标角度控制指令
-  /// @param yaw 目标 yaw 角度 (rad)
-  /// @param pitch 目标 pitch 角度 (rad)
-  void send_target(double yaw, double pitch);
-
-  /// @brief 发送相对增量
-  void send_delta(double dyaw, double dpitch);
-
-  /// @brief 是否连接
+  GimbalMode mode() const;
+  GimbalState state() const;
   bool is_connected() const { return connected_; }
 
+  /// @param yaw/pitch 绝对目标角度 (rad), 内部自动计算增量
+  void send(bool control, bool fire,
+            float yaw, float yaw_vel, float yaw_acc,
+            float pitch, float pitch_vel, float pitch_acc);
+
+  void send_target(float yaw, float pitch);
+
 private:
-  std::unique_ptr<serial::Serial> serial_;
-  std::string com_port_;
-  int baudrate_;
+  serial::Serial serial_;
   std::atomic<bool> connected_{false};
-
-  std::atomic<double> current_yaw_{0};
-  std::atomic<double> current_pitch_{0};
-
-  std::thread read_thread_;
   std::atomic<bool> quit_{false};
 
-  void read_loop();
-  bool write_cmd(const std::string & cmd);
+  std::thread rx_thread_;
+  std::thread tx_thread_;
+
+  mutable std::mutex state_mutex_;
+  mutable std::mutex serial_mutex_;
+
+  GimbalToVision rx_data_;
+  tools::ThreadSafeQueue<VisionToGimbal, true> tx_queue_{128};
+
+  GimbalMode mode_{GimbalMode::IDLE};
+  GimbalState state_;
+
+  tools::ThreadSafeQueue<
+    std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point>, true>
+    quat_queue_{1000};
+
+  bool read_bytes(uint8_t * buf, size_t n);
+  void rx_thread_func();
+  void tx_thread_func();
+  void reconnect();
 };
 
 }  // namespace io
 
-#endif  // IO__GIMBAL_HPP
+#endif

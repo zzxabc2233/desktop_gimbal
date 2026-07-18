@@ -79,11 +79,11 @@ LaserController::~LaserController()
 // =============================================================================
 
 LaserAimResult LaserController::compute_aim(
-  const Armor & armor, double current_gimbal_yaw, double current_gimbal_pitch) const
+  const Receiver & receiver, double current_gimbal_yaw, double current_gimbal_pitch) const
 {
   LaserAimResult result{};
 
-  Eigen::Vector3d xyz_from_laser = armor.xyz_in_gimbal - t_laser2gimbal_;
+  Eigen::Vector3d xyz_from_laser = receiver.xyz_in_gimbal - t_laser2gimbal_;
 
   result.distance = xyz_from_laser.norm();
   result.in_range = (result.distance >= min_distance_ && result.distance <= max_distance_);
@@ -207,9 +207,9 @@ void LaserController::send_serial_command(bool enable)
 // =============================================================================
 
 void LaserController::draw_aim_point(
-  cv::Mat & img, const LaserAimResult & aim, const Armor & armor) const
+  cv::Mat & img, const LaserAimResult & aim, const Receiver & receiver) const
 {
-  cv::Point2f center_img = armor.center;
+  cv::Point2f center_img = receiver.center;
   cv::Scalar color = firing_ ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 165, 255);
   int thickness = firing_ ? 3 : 2;
   int cross = 15;
@@ -219,7 +219,7 @@ void LaserController::draw_aim_point(
   cv::line(img, cv::Point(center_img.x, center_img.y - cross),
            cv::Point(center_img.x, center_img.y + cross), color, thickness);
 
-  int r = std::max(static_cast<int>(cv::norm(armor.points[0] - armor.points[2]) * 0.15), 5);
+  int r = std::max(static_cast<int>(cv::norm(receiver.points[0] - receiver.points[2]) * 0.15), 5);
   cv::circle(img, center_img, r, color, thickness);
   if (firing_) cv::circle(img, center_img, r / 2, cv::Scalar(0, 255, 0), -1);
 

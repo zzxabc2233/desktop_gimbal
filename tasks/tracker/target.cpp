@@ -8,14 +8,14 @@
 namespace tracker
 {
 
-Target::Target(const Armor & armor, std::chrono::steady_clock::time_point t, double dt)
+Target::Target(const Receiver & receiver, std::chrono::steady_clock::time_point t, double dt)
     : t_(t)
 {
   // 状态: [x, vx, y, vy, z, vz]
   Eigen::VectorXd x0(6);
-  x0 << armor.xyz_in_gimbal.x(), 0.0,
-        armor.xyz_in_gimbal.y(), 0.0,
-        armor.xyz_in_gimbal.z(), 0.0;
+  x0 << receiver.xyz_in_gimbal.x(), 0.0,
+        receiver.xyz_in_gimbal.y(), 0.0,
+        receiver.xyz_in_gimbal.z(), 0.0;
 
   // 初始协方差: 位置 ~0.01m², 速度 ~1.0 (m/s)²
   Eigen::MatrixXd P0 = Eigen::MatrixXd::Zero(6, 6);
@@ -28,7 +28,7 @@ Target::Target(const Armor & armor, std::chrono::steady_clock::time_point t, dou
   R_ = Eigen::MatrixXd::Identity(3, 3) * 0.001;  // 1mm²
 
   ekf_ = tools::ExtendedKalmanFilter(x0, P0);
-  filtered_xyz_ = armor.xyz_in_gimbal;
+  filtered_xyz_ = receiver.xyz_in_gimbal;
 
   tools::logger()->info("[Target] Initialized at ({:.3f}, {:.3f}, {:.3f})",
                         x0(0), x0(2), x0(4));
@@ -49,9 +49,9 @@ void Target::predict(std::chrono::steady_clock::time_point t)
   ekf_.predict(F, Q_);
 }
 
-void Target::update(const Armor & armor)
+void Target::update(const Receiver & receiver)
 {
-  Eigen::Vector3d z = armor.xyz_in_gimbal;
+  Eigen::Vector3d z = receiver.xyz_in_gimbal;
 
   // 观测矩阵: 直接观测位置
   Eigen::MatrixXd H = Eigen::MatrixXd::Zero(3, 6);

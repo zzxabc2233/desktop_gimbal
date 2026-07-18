@@ -19,7 +19,7 @@ struct Frame
   cv::Mat img;
   std::chrono::steady_clock::time_point t;
   Eigen::Quaterniond q;
-  std::list<auto_aim::Armor> armors;
+  std::list<auto_aim::Receiver> receivers;
 };
 
 inline std::vector<auto_aim::YOLO> create_yolo11s(

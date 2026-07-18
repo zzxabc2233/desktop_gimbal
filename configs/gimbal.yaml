@@ -16,7 +16,7 @@ camera_exposure_ms: 2
 camera_gain: 16.0
 
 # ---- 云台串口 ----
-gimbal_com_port: "/dev/ttyUSB0"   # CH340串口，可能与实车不同
+com_port: "/dev/ttyUSB0"
 gimbal_baudrate: 115200
 
 # ---- 追踪参数 ----

@@ -2,112 +2,242 @@
 
 #include <yaml-cpp/yaml.h>
 
-#include <cmath>
-#include <sstream>
+#include <cstdio>
+#include <cstring>
 
 #include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
 
 namespace io
 {
 
+static_assert(sizeof(VisionToGimbal) == 29);
+static_assert(sizeof(GimbalToVision) == 43);
+
+namespace {
+constexpr float kDeg2Rad = M_PI / 180.0f;
+constexpr float kRad2Deg = 180.0f / M_PI;
+}
+
 Gimbal::Gimbal(const std::string & config_path)
 {
   auto yaml = YAML::LoadFile(config_path);
-
-  com_port_ = yaml["gimbal_com_port"]
-                ? yaml["gimbal_com_port"].as<std::string>()
-                : "/dev/ttyUSB0";
-  baudrate_ = yaml["gimbal_baudrate"] ? yaml["gimbal_baudrate"].as<int>() : 115200;
+  auto com_port = yaml["com_port"]
+                    ? yaml["com_port"].as<std::string>()
+                    : "/dev/ttyUSB0";
 
   try {
-    serial_ = std::make_unique<serial::Serial>();
-    serial_->setPort(com_port_);
-    serial_->setBaudrate(baudrate_);
+    serial_.setPort(com_port);
+    serial_.setBaudrate(115200);
     serial::Timeout timeout = serial::Timeout::simpleTimeout(50);
-    serial_->setTimeout(timeout);
-    serial_->open();
-    connected_ = true;
-    tools::logger()->info("[Gimbal] Connected to {} @ {} baud", com_port_, baudrate_);
+    timeout.inter_byte_timeout = 5;
+    serial_.setTimeout(timeout);
+    serial_.open();
+    {
+      std::lock_guard<std::mutex> lock(serial_mutex_);
+      serial_.flushInput();
+      serial_.flushOutput();
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
   } catch (const std::exception & e) {
-    connected_ = false;
-    tools::logger()->error("[Gimbal] Failed to open {}: {}", com_port_, e.what());
+    tools::logger()->error("[Gimbal] Failed to open {}: {}", com_port, e.what());
+    return;
   }
 
-  if (connected_) {
-    read_thread_ = std::thread(&Gimbal::read_loop, this);
-  }
+  connected_ = true;
+  tools::logger()->info("[Gimbal] Opened {} @115200", com_port);
+
+  rx_thread_ = std::thread(&Gimbal::rx_thread_func, this);
+  tx_thread_ = std::thread(&Gimbal::tx_thread_func, this);
+
+  quat_queue_.pop();
+  tools::logger()->info("[Gimbal] First quaternion received");
 }
 
 Gimbal::~Gimbal()
 {
   quit_ = true;
-  if (read_thread_.joinable()) read_thread_.join();
-  if (serial_ && serial_->isOpen()) serial_->close();
+  tx_queue_.push(VisionToGimbal{});
+  if (rx_thread_.joinable()) rx_thread_.join();
+  if (tx_thread_.joinable()) tx_thread_.join();
+  serial_.close();
 }
 
-Gimbal::State Gimbal::state() const
+GimbalMode Gimbal::mode() const
 {
-  return {current_yaw_.load(), current_pitch_.load(), connected_.load()};
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return mode_;
 }
 
-void Gimbal::send_target(double yaw, double pitch)
+GimbalState Gimbal::state() const
 {
-  double yaw_deg = yaw * 180.0 / M_PI;
-  double pitch_deg = pitch * 180.0 / M_PI;
-
-  // 协议: "Y<yaw> P<pitch>\n"
-  std::ostringstream oss;
-  oss.precision(2);
-  oss << std::fixed << "Y" << yaw_deg << " P" << pitch_deg << "\n";
-  write_cmd(oss.str());
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return state_;
 }
 
-void Gimbal::send_delta(double dyaw, double dpitch)
+void Gimbal::send_target(float yaw, float pitch)
 {
-  double yaw_deg = dyaw * 180.0 / M_PI;
-  double pitch_deg = dpitch * 180.0 / M_PI;
-
-  std::ostringstream oss;
-  oss.precision(2);
-  oss << std::fixed << "DY" << yaw_deg << " DP" << pitch_deg << "\n";
-  write_cmd(oss.str());
+  send(true, false, yaw, 0, 0, pitch, 0, 0);
 }
 
-void Gimbal::read_loop()
+void Gimbal::send(bool control, bool fire,
+                  float yaw, float yaw_vel, float yaw_acc,
+                  float pitch, float pitch_vel, float pitch_acc)
+{
+  auto gs = state();
+
+  // 弧度 → 度，计算相对增量（度）
+  float dyaw_deg   = (yaw   - gs.yaw)      * kRad2Deg;
+  float dpitch_deg = (pitch - gs.pitch)     * kRad2Deg;
+  float yaw_vel_deg   = yaw_vel   * kRad2Deg;
+  float yaw_acc_deg   = yaw_acc   * kRad2Deg;
+  float pitch_vel_deg = pitch_vel * kRad2Deg;
+  float pitch_acc_deg = pitch_acc * kRad2Deg;
+
+  if (!control) {
+    dyaw_deg   = 0;
+    dpitch_deg = 0;
+  }
+
+  VisionToGimbal pkt;
+  pkt.mode      = control ? (fire ? 2 : 1) : 0;
+  pkt.yaw       = dyaw_deg;
+  pkt.yaw_vel   = yaw_vel_deg;
+  pkt.yaw_acc   = yaw_acc_deg;
+  pkt.pitch     = dpitch_deg;
+  pkt.pitch_vel = pitch_vel_deg;
+  pkt.pitch_acc = pitch_acc_deg;
+
+  tx_queue_.push(pkt);
+}
+
+void Gimbal::tx_thread_func()
 {
   while (!quit_) {
-    try {
-      if (serial_->available()) {
-        std::string line = serial_->readline(256, "\n");
-        // 简易解析: 云台可能回传角度信息
-        // 格式: "A<yaw> <pitch>\n"
-        if (line.size() > 1 && line[0] == 'A') {
-          double yaw, pitch;
-          if (sscanf(line.c_str(), "A%lf %lf", &yaw, &pitch) == 2) {
-            current_yaw_ = yaw * M_PI / 180.0;
-            current_pitch_ = pitch * M_PI / 180.0;
-          }
-        }
-      }
-    } catch (const std::exception & e) {
-      tools::logger()->warn("[Gimbal] Read error: {}", e.what());
-      connected_ = false;
-      break;
+    VisionToGimbal pkt;
+    tx_queue_.pop(pkt);
+    if (quit_) break;
+
+    VisionToGimbal newest = pkt;
+    while (!tx_queue_.empty()) {
+      tx_queue_.pop(newest);
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    std::lock_guard<std::mutex> lock(serial_mutex_);
+    try {
+      serial_.write(reinterpret_cast<uint8_t *>(&newest), sizeof(newest));
+    } catch (const std::exception & e) {
+      tools::logger()->warn("[Gimbal] TX error: {}", e.what());
+    }
   }
 }
 
-bool Gimbal::write_cmd(const std::string & cmd)
+bool Gimbal::read_bytes(uint8_t * buf, size_t n)
 {
-  if (!connected_) return false;
+  std::lock_guard<std::mutex> lock(serial_mutex_);
   try {
-    serial_->write(cmd);
-    return true;
+    return serial_.read(buf, n) == n;
   } catch (const std::exception & e) {
-    tools::logger()->warn("[Gimbal] Write error: {}", e.what());
-    connected_ = false;
+    tools::logger()->warn("[Gimbal] Read error: {}", e.what());
     return false;
+  }
+}
+
+void Gimbal::rx_thread_func()
+{
+  tools::logger()->info("[Gimbal] RX thread started");
+  constexpr int PKT_SIZE = 43;
+  uint8_t buf[PKT_SIZE];
+  int err_count = 0;
+
+  while (!quit_) {
+    if (err_count > 100) {
+      tools::logger()->warn("[Gimbal] Too many errors, reconnecting...");
+      err_count = 0;
+      reconnect();
+      continue;
+    }
+
+    uint8_t prev = 0, cur = 0;
+    while (!quit_) {
+      if (!read_bytes(&cur, 1)) {
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        continue;
+      }
+      if (prev == 0x5A && cur == 0xA5) {
+        buf[0] = 0x5A; buf[1] = 0xA5;
+        break;
+      }
+      prev = cur;
+    }
+    if (quit_) break;
+
+    if (!read_bytes(buf + 2, PKT_SIZE - 2)) { err_count++; continue; }
+    if (buf[PKT_SIZE - 1] != 0xFE || buf[PKT_SIZE - 2] != 0x7F) { err_count++; continue; }
+
+    memcpy(&rx_data_, buf, PKT_SIZE);
+    auto t = std::chrono::steady_clock::now();
+
+    // STM32 发的是度，转弧度存储
+    float yaw_rad      = rx_data_.yaw       * kDeg2Rad;
+    float pitch_rad    = rx_data_.pitch     * kDeg2Rad;
+    float yaw_vel_rad  = rx_data_.yaw_vel   * kDeg2Rad;
+    float pitch_vel_rad = rx_data_.pitch_vel * kDeg2Rad;
+
+    // 合理性检查 (弧度)
+    if (std::abs(yaw_vel_rad) > 35.0f || std::abs(pitch_vel_rad) > 35.0f) {
+      err_count++;
+      continue;
+    }
+
+    if (err_count > 0) err_count--;
+
+    Eigen::Quaterniond q(rx_data_.q[0], rx_data_.q[1], rx_data_.q[2], rx_data_.q[3]);
+
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      state_.yaw       = yaw_rad;
+      state_.yaw_vel   = yaw_vel_rad;
+      state_.pitch     = pitch_rad;
+      state_.pitch_vel = pitch_vel_rad;
+      state_.bullet_speed = rx_data_.bullet_speed;
+      state_.bullet_count = rx_data_.bullet_count;
+
+      switch (rx_data_.mode) {
+        case 0: mode_ = GimbalMode::IDLE; break;
+        case 1: mode_ = GimbalMode::AUTO_AIM; break;
+        case 2: mode_ = GimbalMode::SMALL_BUFF; break;
+        case 3: mode_ = GimbalMode::BIG_BUFF; break;
+        default: mode_ = GimbalMode::IDLE; break;
+      }
+    }
+
+    quat_queue_.push({q, t});
+  }
+
+  tools::logger()->info("[Gimbal] RX thread stopped");
+}
+
+void Gimbal::reconnect()
+{
+  for (int i = 0; i < 15 && !quit_; ++i) {
+    tools::logger()->warn("[Gimbal] Reconnecting {}/{}...", i + 1, 15);
+    try {
+      std::lock_guard<std::mutex> lock(serial_mutex_);
+      serial_.close();
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      serial_.open();
+      serial::Timeout timeout = serial::Timeout::simpleTimeout(50);
+      timeout.inter_byte_timeout = 5;
+      serial_.setTimeout(timeout);
+      serial_.flushInput();
+      serial_.flushOutput();
+      quat_queue_.clear();
+      tools::logger()->info("[Gimbal] Reconnected");
+      break;
+    } catch (...) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
   }
 }
 

@@ -35,21 +35,21 @@ std::string Tracker::state_str() const
   }
 }
 
-const Target * Tracker::track(const std::vector<Armor> & armors,
+const Target * Tracker::track(const std::vector<Receiver> & receivers,
                                std::chrono::steady_clock::time_point t)
 {
   last_t_ = t;
 
-  Armor * matched = nullptr;
+  Receiver * matched = nullptr;
 
   if (target_active_ && state_ == State::TRACKING) {
     // 优先匹配当前目标
-    matched = match_target(armors);
+    matched = match_target(receivers);
   }
 
   if (!matched) {
     // 找最佳新目标
-    matched = find_best(armors);
+    matched = find_best(receivers);
   }
 
   bool detected = (matched != nullptr);
@@ -118,36 +118,36 @@ Eigen::Vector2d Tracker::gimbal_command() const
   return {target_yaw_, target_pitch_};
 }
 
-Armor * Tracker::match_target(const std::vector<Armor> & armors)
+Receiver * Tracker::match_target(const std::vector<Receiver> & receivers)
 {
-  if (!target_active_ || armors.empty()) return nullptr;
+  if (!target_active_ || receivers.empty()) return nullptr;
 
   // 用 EKF 预测位置反投影到图像，找最近的检测
   auto x = target_.ekf_x();
   Eigen::Vector3d pred_xyz(x(0), x(2), x(4));
 
   // 简化：找同类颜色中置信度最高的
-  Armor * best = nullptr;
+  Receiver * best = nullptr;
   double best_conf = 0;
-  for (auto & armor : const_cast<std::vector<Armor> &>(armors)) {
-    if (armor.color == enemy_color_ && armor.confidence > best_conf) {
-      best_conf = armor.confidence;
-      best = &armor;
+  for (auto & receiver : const_cast<std::vector<Receiver> &>(receivers)) {
+    if (receiver.color == enemy_color_ && receiver.confidence > best_conf) {
+      best_conf = receiver.confidence;
+      best = &receiver;
     }
   }
   return best;
 }
 
-Armor * Tracker::find_best(const std::vector<Armor> & armors)
+Receiver * Tracker::find_best(const std::vector<Receiver> & receivers)
 {
-  if (armors.empty()) return nullptr;
+  if (receivers.empty()) return nullptr;
 
-  Armor * best = nullptr;
+  Receiver * best = nullptr;
   double best_conf = 0;
-  for (auto & armor : const_cast<std::vector<Armor> &>(armors)) {
-    if (armor.color == enemy_color_ && armor.confidence > best_conf) {
-      best_conf = armor.confidence;
-      best = &armor;
+  for (auto & receiver : const_cast<std::vector<Receiver> &>(receivers)) {
+    if (receiver.color == enemy_color_ && receiver.confidence > best_conf) {
+      best_conf = receiver.confidence;
+      best = &receiver;
     }
   }
   return best;

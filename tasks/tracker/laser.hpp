@@ -8,7 +8,7 @@
 #include <string>
 
 #include "serial/serial.h"
-#include "tasks/tracker/armor.hpp"
+#include "tasks/tracker/receiver.hpp"
 #include "tasks/tracker/target.hpp"
 
 namespace tracker
@@ -30,7 +30,7 @@ struct LaserAimResult
 
 /// @brief 激光控制器
 ///
-/// 通过装甲板中心的3D坐标（Solver::solve 计算出的 xyz_in_gimbal）计算
+/// 通过激光接收器中心的3D坐标（Solver::solve 计算出的 xyz_in_gimbal）计算
 /// 激光瞄准所需的云台偏转角度。具备安全逻辑：仅当目标跟踪稳定、
 /// EKF已收敛、瞄准误差小于阈值且目标在有效距离内时才允许点亮激光。
 ///
@@ -61,9 +61,9 @@ public:
 
   // ---- 核心接口 ----
 
-  /// @brief 基于单帧装甲板PnP结果计算激光瞄准
+  /// @brief 基于单帧激光接收器PnP结果计算激光瞄准
   LaserAimResult compute_aim(
-    const Armor & armor, double current_gimbal_yaw, double current_gimbal_pitch) const;
+    const Receiver & receiver, double current_gimbal_yaw, double current_gimbal_pitch) const;
 
   /// @brief 基于EKF预测状态计算激光瞄准（更平滑）
   LaserAimResult compute_aim_from_target(
@@ -88,7 +88,7 @@ public:
   void set_fire_tolerance(double tolerance) { fire_tolerance_ = tolerance; }
 
   // ---- 可视化 ----
-  void draw_aim_point(cv::Mat & img, const LaserAimResult & aim, const Armor & armor) const;
+  void draw_aim_point(cv::Mat & img, const LaserAimResult & aim, const Receiver & receiver) const;
   void draw_status(cv::Mat & img, const LaserAimResult & aim) const;
 
 private:

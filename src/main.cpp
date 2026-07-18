@@ -24,14 +24,12 @@
 #include "tools/logger.hpp"
 
 // 全局指针用于信号处理
-static io::Gimbal * g_gimbal = nullptr;
 static tracker::LaserController * g_laser = nullptr;
 
 void signal_handler(int sig)
 {
   tools::logger()->warn("Signal {} received, shutting down...", sig);
   if (g_laser) g_laser->emergency_stop();
-  if (g_gimbal) delete g_gimbal;
   exit(0);
 }
 
@@ -55,7 +53,7 @@ int main(int argc, char ** argv)
   }
 
   // 2. YOLO 检测器
-  tracker::Detector detector("yolo11n.onnx", 0.5f, 0.4f, 640);
+  tracker::Detector detector("export/best.xml", 0.5f, 0.4f, 640);
   if (!detector.is_loaded()) {
     tools::logger()->error("Detector load failed! Please train and export model.");
     return 1;
@@ -69,7 +67,6 @@ int main(int argc, char ** argv)
 
   // 5. 云台串口
   io::Gimbal gimbal(config_path);
-  g_gimbal = &gimbal;
 
   // 6. 激光控制器（可选）
   tracker::LaserController laser(config_path);
@@ -98,12 +95,12 @@ int main(int argc, char ** argv)
     }
 
     // --- 检测 ---
-    auto armors = detector.detect(frame);
+    auto receivers = detector.detect(frame);
 
     // --- 追踪 ---
     const tracker::Target * target = nullptr;
     if (tracking_enabled) {
-      target = tracker.track(armors, t_start);
+      target = tracker.track(receivers, t_start);
     }
 
     // --- 云台控制 ---
@@ -121,21 +118,21 @@ int main(int argc, char ** argv)
 
     // --- 可视化 ---
     // 画检测框
-    for (const auto & armor : armors) {
-      cv::Scalar color = (armor.color == tracker::Color::red)
+    for (const auto & receiver : receivers) {
+      cv::Scalar color = (receiver.color == tracker::Color::red)
                            ? cv::Scalar(0, 0, 255)
                            : cv::Scalar(255, 0, 0);
-      cv::rectangle(frame, armor.box, color, 2);
+      cv::rectangle(frame, receiver.box, color, 2);
 
       // 画4个关键点
-      for (const auto & pt : armor.points) {
+      for (const auto & pt : receiver.points) {
         cv::circle(frame, pt, 3, cv::Scalar(0, 255, 255), -1);
       }
 
       // 信息
       std::string info = cv::format("%s %.2f",
-        armor.color == tracker::Color::red ? "RED" : "BLUE", armor.confidence);
-      cv::putText(frame, info, cv::Point(armor.box.x, armor.box.y - 5),
+        receiver.color == tracker::Color::red ? "RED" : "BLUE", receiver.confidence);
+      cv::putText(frame, info, cv::Point(receiver.box.x, receiver.box.y - 5),
                   cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 2);
     }
 
@@ -158,7 +155,8 @@ int main(int argc, char ** argv)
       if (laser_enabled) {
         auto aim = laser.compute_aim_from_target(
           *target, gimbal.state().yaw, gimbal.state().pitch);
-        laser.draw_aim_point(frame, aim, tracker::Armor());  // TODO: 传实际armor
+        laser.draw_aim_point(frame, aim,
+                              receivers.empty() ? tracker::Receiver() : receivers[0]);
         laser.draw_status(frame, aim);
       }
     }

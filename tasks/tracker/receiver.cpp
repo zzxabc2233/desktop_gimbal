@@ -1,9 +1,9 @@
-#include "armor.hpp"
+#include "receiver.hpp"
 
 namespace tracker
 {
 
-Armor::Armor(int class_id, float confidence, const cv::Rect & box,
+Receiver::Receiver(int class_id, float confidence, const cv::Rect & box,
              const std::vector<cv::Point2f> & keypoints)
     : class_id(class_id), confidence(confidence), box(box)
 {

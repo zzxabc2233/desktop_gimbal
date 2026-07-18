@@ -1,5 +1,7 @@
 #include "detector.hpp"
 
+#include <yaml-cpp/yaml.h>
+
 #include <cmath>
 
 #include "tools/logger.hpp"
@@ -7,142 +9,175 @@
 namespace tracker
 {
 
-Detector::Detector(const std::string & model_path, float conf_threshold,
+Detector::Detector(const std::string & yaml_config_or_model, float conf_threshold,
                    float nms_threshold, int img_size)
     : conf_threshold_(conf_threshold), nms_threshold_(nms_threshold), img_size_(img_size)
 {
+  // 判断第一个参数是 YAML 配置文件还是模型路径
+  std::string model_path;
   try {
-    net_ = cv::dnn::readNetFromONNX(model_path);
-    // 尝试 CUDA 后端，不行就用 CPU
-    net_.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
-    net_.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA);
-    loaded_ = true;
-    tools::logger()->info("[Detector] Model loaded: {}", model_path);
-  } catch (const cv::Exception & e) {
-    try {
-      // 降级到 CPU
-      net_ = cv::dnn::readNetFromONNX(model_path);
-      net_.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-      net_.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-      loaded_ = true;
-      tools::logger()->info("[Detector] Model loaded (CPU fallback): {}", model_path);
-    } catch (const cv::Exception & e2) {
-      tools::logger()->error("[Detector] Failed to load model: {}", e2.what());
-      loaded_ = false;
+    auto yaml = YAML::LoadFile(yaml_config_or_model);
+    model_path = yaml["model_path"] ? yaml["model_path"].as<std::string>()
+                                    : "export/best.xml";
+    if (yaml["conf_threshold"]) conf_threshold_ = yaml["conf_threshold"].as<float>();
+    if (yaml["nms_threshold"]) nms_threshold_ = yaml["nms_threshold"].as<float>();
+  } catch (const std::exception &) {
+    // 不是 YAML，当作模型路径
+    model_path = yaml_config_or_model;
+    // 如果是 .onnx 换成 .xml
+    if (model_path.find(".onnx") != std::string::npos) {
+      model_path.replace(model_path.rfind(".onnx"), 5, ".xml");
     }
+  }
+
+  try {
+    ov::Core core;
+    auto model = core.read_model(model_path);
+
+    // 预处理：BGR uint8 → RGB float32, NCHW
+    ov::preprocess::PrePostProcessor ppp(model);
+    auto & input = ppp.input();
+    input.tensor()
+      .set_element_type(ov::element::u8)
+      .set_shape({1, static_cast<size_t>(img_size_), static_cast<size_t>(img_size_), 3})
+      .set_layout("NHWC")
+      .set_color_format(ov::preprocess::ColorFormat::BGR);
+    input.model().set_layout("NCHW");
+    input.preprocess()
+      .convert_element_type(ov::element::f32)
+      .convert_color(ov::preprocess::ColorFormat::RGB)
+      .scale({255.0, 255.0, 255.0});
+
+    model = ppp.build();
+
+    compiled_model_ = core.compile_model(
+      model, "CPU",
+      ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
+
+    loaded_ = true;
+    tools::logger()->info("[Detector] Model loaded (OpenVINO): {}", model_path);
+  } catch (const std::exception & e) {
+    tools::logger()->error("[Detector] Failed to load model '{}': {}", model_path, e.what());
+    loaded_ = false;
   }
 }
 
 cv::Mat Detector::preprocess(const cv::Mat & img)
 {
-  // letterbox resize
-  cv::Mat resized;
+  // letterbox resize → 640x640
   float scale = std::min(static_cast<float>(img_size_) / img.cols,
-                         static_cast<float>(img_size_) / img.rows);
-  cv::Size new_size(static_cast<int>(img.cols * scale),
-                    static_cast<int>(img.rows * scale));
-  cv::resize(img, resized, new_size);
+                          static_cast<float>(img_size_) / img.rows);
+  int new_w = static_cast<int>(img.cols * scale);
+  int new_h = static_cast<int>(img.rows * scale);
 
-  // pad to square
+  cv::Mat resized;
+  cv::resize(img, resized, cv::Size(new_w, new_h));
+
   cv::Mat padded(img_size_, img_size_, CV_8UC3, cv::Scalar(114, 114, 114));
-  resized.copyTo(padded(cv::Rect((img_size_ - new_size.width) / 2,
-                                  (img_size_ - new_size.height) / 2,
-                                  new_size.width, new_size.height)));
+  int dx = (img_size_ - new_w) / 2;
+  int dy = (img_size_ - new_h) / 2;
+  resized.copyTo(padded(cv::Rect(dx, dy, new_w, new_h)));
 
-  // blob: normalize to [0,1], swap channels to RGB, NCHW
-  cv::Mat blob = cv::dnn::blobFromImage(padded, 1.0 / 255.0, cv::Size(img_size_, img_size_),
-                                        cv::Scalar(), true, false);
-  return blob;
+  // 缓存 letterbox 参数给后处理用
+  letterbox_scale_ = scale;
+  letterbox_dx_ = dx;
+  letterbox_dy_ = dy;
+
+  return padded;
 }
 
-std::vector<Armor> Detector::detect(const cv::Mat & bgr_img)
+std::vector<Receiver> Detector::detect(const cv::Mat & bgr_img)
 {
   if (!loaded_) {
     tools::logger()->warn("[Detector] Not loaded, returning empty");
     return {};
   }
 
-  cv::Size original_size(bgr_img.cols, bgr_img.rows);
-  cv::Mat blob = preprocess(bgr_img);
+  original_size_ = cv::Size(bgr_img.cols, bgr_img.rows);
+  cv::Mat input_img = preprocess(bgr_img);
 
-  net_.setInput(blob);
-  std::vector<cv::Mat> outputs;
-  net_.forward(outputs, net_.getUnconnectedOutLayersNames());
+  ov::Tensor input_tensor(ov::element::u8,
+                          {1, static_cast<size_t>(img_size_), static_cast<size_t>(img_size_), 3},
+                          input_img.data);
 
-  if (outputs.empty()) {
-    tools::logger()->warn("[Detector] No output from model");
-    return {};
-  }
+  auto infer_request = compiled_model_.create_infer_request();
+  infer_request.set_input_tensor(input_tensor);
+  infer_request.infer();
 
-  return postprocess(outputs[0], original_size);
+  auto output_tensor = infer_request.get_output_tensor();
+  auto shape = output_tensor.get_shape();  // (1, 7, 8400)
+
+  return postprocess(output_tensor);
 }
 
-std::vector<Armor> Detector::postprocess(const cv::Mat & output, const cv::Size & original_size)
+std::vector<Receiver> Detector::postprocess(const ov::Tensor & tensor)
 {
-  std::vector<Armor> armors;
+  std::vector<Receiver> receivers;
 
-  // output shape: (1, N, 8400) 或 (1, 10, 8400)
-  // N = 6 (no keypoints) 或 10 (4 keypoints)
-  int num_channels = output.size[1];
-  int num_detections = output.size[2];
+  auto shape = tensor.get_shape();
+  int num_channels = static_cast<int>(shape[1]);  // 4 + nc = 7
+  int num_detections = static_cast<int>(shape[2]); // 8400
+  const float * data = tensor.data<const float>();
 
-  float scale_x = static_cast<float>(original_size.width) / img_size_;
-  float scale_y = static_cast<float>(original_size.height) / img_size_;
+  // 张量布局: (1, C, N), C 个通道连续, 每个通道 N 个值
+  const float * ch_cx  = data + 0 * num_detections;
+  const float * ch_cy  = data + 1 * num_detections;
+  const float * ch_w   = data + 2 * num_detections;
+  const float * ch_h   = data + 3 * num_detections;
 
-  // 建立 padding 偏移修正
-  float pad_scale = std::min(static_cast<float>(img_size_) / original_size.width,
-                             static_cast<float>(img_size_) / original_size.height);
-  float pad_x = (img_size_ - original_size.width * pad_scale) / 2.0f;
-  float pad_y = (img_size_ - original_size.height * pad_scale) / 2.0f;
+  float pad_scale = letterbox_scale_;
+  float pad_x = letterbox_dx_;
+  float pad_y = letterbox_dy_;
 
-  bool has_keypoints = (num_channels >= 10);
+  std::vector<cv::Rect> boxes;
+  std::vector<float> confidences;
+  std::vector<int> class_ids;
 
   for (int i = 0; i < num_detections; ++i) {
-    float * data = reinterpret_cast<float *>(output.data) + i * num_channels;
+    float cx = ch_cx[i];
+    float cy = ch_cy[i];
+    float w = ch_w[i];
+    float h = ch_h[i];
 
-    float cx = data[0];
-    float cy = data[1];
-    float w = data[2];
-    float h = data[3];
-    float obj_conf = data[4];
-
-    // 找最高类别分数
-    float max_cls_conf = 0;
+    float max_conf = 0;
     int best_class = -1;
-    for (int c = 0; c < 2; ++c) {  // 仅2类: red, blue
-      float conf = data[5 + c];
-      if (conf > max_cls_conf) {
-        max_cls_conf = conf;
+    for (int c = 0; c < num_channels - 4; ++c) {
+      float score = data[(4 + c) * num_detections + i];
+      if (score > max_conf) {
+        max_conf = score;
         best_class = c;
       }
     }
 
-    float confidence = obj_conf * max_cls_conf;
-    if (confidence < conf_threshold_ || best_class < 0) continue;
+    if (max_conf < conf_threshold_ || best_class < 0) continue;
 
-    // 边界框（模型坐标 → 原始图像坐标）
-    float x1 = (cx - w / 2 - pad_x) / pad_scale;
-    float y1 = (cy - h / 2 - pad_y) / pad_scale;
-    float x2 = (cx + w / 2 - pad_x) / pad_scale;
-    float y2 = (cy + h / 2 - pad_y) / pad_scale;
+    float x1 = (cx - w / 2.0f - pad_x) / pad_scale;
+    float y1 = (cy - h / 2.0f - pad_y) / pad_scale;
+    float x2 = (cx + w / 2.0f - pad_x) / pad_scale;
+    float y2 = (cy + h / 2.0f - pad_y) / pad_scale;
+
+    x1 = std::max(0.0f, x1);
+    y1 = std::max(0.0f, y1);
+    x2 = std::min(static_cast<float>(original_size_.width), x2);
+    y2 = std::min(static_cast<float>(original_size_.height), y2);
 
     cv::Rect box(static_cast<int>(x1), static_cast<int>(y1),
                  static_cast<int>(x2 - x1), static_cast<int>(y2 - y1));
 
-    // 关键点
-    std::vector<cv::Point2f> keypoints;
-    if (has_keypoints) {
-      for (int k = 0; k < 4; ++k) {
-        float kx = (data[6 + k * 2] - pad_x) / pad_scale;
-        float ky = (data[6 + k * 2 + 1] - pad_y) / pad_scale;
-        keypoints.emplace_back(kx, ky);
-      }
-    }
-
-    armors.emplace_back(best_class, confidence, box, keypoints);
+    boxes.push_back(box);
+    confidences.push_back(max_conf);
+    class_ids.push_back(best_class);
   }
 
-  return armors;
+  std::vector<int> nms_indices;
+  cv::dnn::NMSBoxes(boxes, confidences, conf_threshold_, nms_threshold_, nms_indices);
+
+  for (int idx : nms_indices) {
+    std::vector<cv::Point2f> keypoints;
+    receivers.emplace_back(class_ids[idx], confidences[idx], boxes[idx], keypoints);
+  }
+
+  return receivers;
 }
 
 }  // namespace tracker

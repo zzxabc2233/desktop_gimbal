@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "armor.hpp"
+#include "receiver.hpp"
 #include "solver.hpp"
 #include "target.hpp"
 
@@ -38,10 +38,10 @@ public:
   Color enemy_color() const { return enemy_color_; }
 
   /// @brief 主追踪接口
-  /// @param armors 当前帧检测到的装甲板列表
+  /// @param receivers 当前帧检测到的激光接收器列表
   /// @param t 时间戳
   /// @return 追踪到的目标（如果有）
-  const Target * track(const std::vector<Armor> & armors,
+  const Target * track(const std::vector<Receiver> & receivers,
                        std::chrono::steady_clock::time_point t);
 
   /// @brief 获取云台控制指令 (yaw, pitch 增量, rad)
@@ -81,11 +81,11 @@ private:
   double search_speed_ = 0.3;      // rad/s
   double search_range_ = 0.5;      // ±0.5 rad 扫描范围
 
-  /// @brief 在 armors 中找与当前目标最匹配的装甲板
-  Armor * match_target(const std::vector<Armor> & armors);
+  /// @brief 在 receivers 中找与当前目标最匹配的激光接收器
+  Receiver * match_target(const std::vector<Receiver> & receivers);
 
-  /// @brief 在 armors 中找置信度最高的敌方装甲板
-  Armor * find_best(const std::vector<Armor> & armors);
+  /// @brief 在 receivers 中找置信度最高的敌方激光接收器
+  Receiver * find_best(const std::vector<Receiver> & receivers);
 
   void update_state_machine(bool detected);
 };

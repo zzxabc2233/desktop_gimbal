@@ -6,7 +6,7 @@
 #include <deque>
 #include <vector>
 
-#include "armor.hpp"
+#include "receiver.hpp"
 #include "tools/extended_kalman_filter.hpp"
 
 namespace tracker
@@ -14,7 +14,7 @@ namespace tracker
 
 /// @brief 追踪目标
 ///
-/// 使用 EKF 对装甲板在云台坐标系下的3D位置和速度进行滤波估计。
+/// 使用 EKF 对激光接收器在云台坐标系下的3D位置和速度进行滤波估计。
 /// 状态向量: [x, vx, y, vy, z, vz]  (6维)
 /// 观测向量: [x, y, z]  (PnP解算的3D位置)
 class Target
@@ -23,13 +23,13 @@ public:
   Target() = default;
 
   /// @brief 用首次检测初始化目标
-  Target(const Armor & armor, std::chrono::steady_clock::time_point t, double dt);
+  Target(const Receiver & receiver, std::chrono::steady_clock::time_point t, double dt);
 
   /// @brief EKF 预测 (到当前时间)
   void predict(std::chrono::steady_clock::time_point t);
 
   /// @brief EKF 更新 (融合新观测)
-  void update(const Armor & armor);
+  void update(const Receiver & receiver);
 
   /// @brief 无观测时仅预测
   void predict_only(std::chrono::steady_clock::time_point t);

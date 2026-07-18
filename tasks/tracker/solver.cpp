@@ -21,8 +21,8 @@ Solver::Solver(const std::string & config_path)
   auto dc = yaml["distort_coeffs"].as<std::vector<double>>();
   distort_coeffs_ = (cv::Mat_<double>(1, 5) << dc[0], dc[1], dc[2], dc[3], dc[4]);
 
-  // 小装甲板3D点: 左上→右上→右下→左下
-  small_armor_pts_ = {
+  // 小激光接收器3D点: 左上→右上→右下→左下
+  small_receiver_pts_ = {
     cv::Point3f(-kSmallHalfW, -kSmallHalfH, 0),   // 左上
     cv::Point3f( kSmallHalfW, -kSmallHalfH, 0),   // 右上
     cv::Point3f( kSmallHalfW,  kSmallHalfH, 0),   // 右下
@@ -33,16 +33,16 @@ Solver::Solver(const std::string & config_path)
                         cm[0], cm[4]);
 }
 
-void Solver::solve(Armor & armor) const
+void Solver::solve(Receiver & receiver) const
 {
-  if (armor.points.size() != 4) {
-    tools::logger()->warn("[Solver] Armor has {} points, expected 4", armor.points.size());
+  if (receiver.points.size() != 4) {
+    tools::logger()->warn("[Solver] Receiver has {} points, expected 4", receiver.points.size());
     return;
   }
 
   cv::Mat rvec, tvec;
   bool success = cv::solvePnP(
-    small_armor_pts_, armor.points,
+    small_receiver_pts_, receiver.points,
     camera_matrix_, distort_coeffs_,
     rvec, tvec, false, cv::SOLVEPNP_IPPE);
 
@@ -51,8 +51,8 @@ void Solver::solve(Armor & armor) const
     return;
   }
 
-  // tvec 就是装甲板中心在相机坐标系下的位置
-  cv::cv2eigen(tvec, armor.xyz_in_gimbal);  // 相机≈云台 (无手眼标定时)
+  // tvec 就是激光接收器中心在相机坐标系下的位置
+  cv::cv2eigen(tvec, receiver.xyz_in_gimbal);  // 相机≈云台 (无手眼标定时)
 
   // 旋转向量 → yaw/pitch/roll
   cv::Mat rot_mat;
@@ -60,7 +60,7 @@ void Solver::solve(Armor & armor) const
   Eigen::Matrix3d R;
   cv::cv2eigen(rot_mat, R);
   Eigen::Vector3d ypr = R.eulerAngles(2, 1, 0);  // ZYX
-  armor.ypr_in_gimbal = ypr;
+  receiver.ypr_in_gimbal = ypr;
 }
 
 std::vector<cv::Point2f> Solver::world2pixel(const std::vector<cv::Point3f> & world_pts) const

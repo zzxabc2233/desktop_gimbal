@@ -1,0 +1,5 @@
+train: /home/zzx/Documents/trae_projects/desktop_gimbal/dataset_merged/train/images
+val: /home/zzx/Documents/trae_projects/desktop_gimbal/dataset_merged/valid/images
+
+nc: 3
+names: ['blue', 'purple', 'red']
