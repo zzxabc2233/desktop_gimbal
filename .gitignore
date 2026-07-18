@@ -1,0 +1,39 @@
+# 编译产物
+build/
+
+# 数据集（图片太多，不上传）
+dataset_merged/
+
+# YOLO 模型权重（大文件）
+*.pt
+
+# 导出/部署产物
+export/
+
+# 训练输出
+runs/
+
+# 日志
+logs/
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# CMake 缓存
+CMakeCache.txt
+CMakeFiles/
+
+# 编译中间产物
+*.o
+*.a
+*.so
+
+# 序列化串口库（第三方，不提交编译产物）
+io/serial/*.a
+
+# 大疆相机 SDK（第三方，太大）
+io/galaxy/
