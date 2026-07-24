@@ -88,8 +88,9 @@ private:
 
   // P 控制器增益: cmd = gimbal + Kp * delta_camera
   // Kp < 1 可避免一次性跳太过导致 STM32 PID 过冲
+  // pitch Kp=1.0 因为 delta_pitch 通常小（1~4°），需要全量驱动才能突破下位机死区
   static constexpr double kp_yaw_ = 0.6;
-  static constexpr double kp_pitch_ = 0.6;
+  static constexpr double kp_pitch_ = 1.0;
 
   // ---- 丢失后搜索 ----
   double search_yaw_offset_ = 0.0;
