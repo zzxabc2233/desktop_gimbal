@@ -105,12 +105,23 @@ int main(int argc, char ** argv)
     // --- 追踪 ---
     const tracker::Target * target = nullptr;
     if (tracking_enabled) {
+      if (gimbal.is_connected()) {
+        auto state = gimbal.state();
+        tracker.set_gimbal_angles(state.yaw, state.pitch);
+      }
       target = tracker.track(receivers, t_start);
     }
 
     // --- 云台控制 ---
+    static int cmd_log_skip = 0;
     if (tracking_enabled && gimbal.is_connected()) {
+      auto state = gimbal.state();
       auto cmd = tracker.gimbal_command();
+      if (target && (cmd_log_skip++ % 10 == 0)) {
+        tools::logger()->info("[Cmd] gimbal=({:.1f},{:.1f})deg cmd=({:.1f},{:.1f})deg",
+                              state.yaw * 180.0 / M_PI, state.pitch * 180.0 / M_PI,
+                              cmd.x() * 180.0 / M_PI, cmd.y() * 180.0 / M_PI);
+      }
       gimbal.send_target(cmd.x(), cmd.y());
     }
 

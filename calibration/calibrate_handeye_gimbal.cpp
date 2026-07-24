@@ -26,6 +26,25 @@ std::vector<cv::Point3f> centers_3d(const cv::Size & pattern_size, const float c
   return centers_3d;
 }
 
+/// 创建圆点检测器（适配标定板光照条件）
+cv::Ptr<cv::SimpleBlobDetector> create_blob_detector()
+{
+  cv::SimpleBlobDetector::Params params;
+  params.minThreshold = 5;
+  params.maxThreshold = 250;
+  params.thresholdStep = 5;
+  params.minArea = 50;
+  params.maxArea = 50000;
+  params.filterByArea = true;
+  params.filterByCircularity = true;
+  params.minCircularity = 0.5f;
+  params.filterByConvexity = true;
+  params.minConvexity = 0.7f;
+  params.filterByInertia = true;
+  params.minInertiaRatio = 0.3f;
+  return cv::SimpleBlobDetector::create(params);
+}
+
 Eigen::Quaterniond read_q(const std::string & q_path)
 {
   std::ifstream q_file(q_path);
@@ -62,6 +81,8 @@ int main(int argc, char * argv[])
   fmt::print("\n===== 串口Gimbal手眼标定 =====\n");
   fmt::print("四元数直接作为R_gimbal2world，不做R_gimbal2imubody转换\n\n");
 
+  auto detector = create_blob_detector();
+
   for (int i = 1; true; i++) {
     auto img_path = fmt::format("{}/{}.jpg", input_folder, i);
     auto q_path = fmt::format("{}/{}.txt", input_folder, i);
@@ -80,7 +101,7 @@ int main(int argc, char * argv[])
 
     // 识别标定板
     std::vector<cv::Point2f> centers_2d;
-    auto success = cv::findCirclesGrid(img, pattern_size, centers_2d, cv::CALIB_CB_SYMMETRIC_GRID);
+    auto success = cv::findCirclesGrid(img, pattern_size, centers_2d, cv::CALIB_CB_SYMMETRIC_GRID, detector);
     cv::drawChessboardCorners(drawing, pattern_size, centers_2d, success);
     cv::resize(drawing, drawing, {}, 0.5, 0.5);
     cv::imshow("Gimbal Handeye | Press any key", drawing);

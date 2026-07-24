@@ -14,7 +14,7 @@ namespace tracker
 
 /// @brief 追踪目标
 ///
-/// 使用 EKF 对激光接收器在云台坐标系下的3D位置和速度进行滤波估计。
+/// 使用 EKF 对目标在相机坐标系下的3D位置和速度进行滤波估计。
 /// 状态向量: [x, vx, y, vy, z, vz]  (6维)
 /// 观测向量: [x, y, z]  (PnP解算的3D位置)
 class Target

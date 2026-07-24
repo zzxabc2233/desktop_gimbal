@@ -1,4 +1,5 @@
 #include <fmt/core.h>
+#include <yaml-cpp/yaml.h>
 
 #include <filesystem>
 #include <fstream>
@@ -27,8 +28,17 @@ void write_q(const std::string & q_path, const Eigen::Quaterniond & q)
 void capture_loop(
   const std::string & config_path, const std::string & output_folder)
 {
+  // 从配置文件读取曝光/增益（与主程序一致）
+  auto yaml = YAML::LoadFile(config_path);
+  double exposure_ms = yaml["camera_exposure_ms"]
+    ? yaml["camera_exposure_ms"].as<double>() : 20.0;
+  double gain_db = yaml["camera_gain"]
+    ? yaml["camera_gain"].as<double>() : 20.0;
+
+  tools::logger()->info("曝光={:.0f}ms 增益={:.0f}", exposure_ms, gain_db);
+
   io::Gimbal gimbal(config_path);
-  io::Galaxy camera(2.0, 10.0, "");
+  io::Galaxy camera(exposure_ms, gain_db, "");
   cv::Mat img;
   std::chrono::steady_clock::time_point timestamp;
 

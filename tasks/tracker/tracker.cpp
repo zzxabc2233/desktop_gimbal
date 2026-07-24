@@ -60,53 +60,54 @@ const Target * Tracker::track(const std::vector<Receiver> & receivers,
       if (matched) {
         // PnP 解算
         solver_.solve(*matched);
-        // 更新 EKF
+
+        // 保存原始 PnP 结果（不经 EKF，直接用于角度计算）
+        raw_xyz_ = matched->xyz_in_camera;
+        raw_xyz_valid_ = true;
+
+        // EKF 更新（仅用于运动预测/显示，不参与角度计算）
         if (target_active_) {
           target_.predict(t);
           target_.update(*matched);
         } else {
-          // 首次锁定
-          target_ = Target(*matched, t, 0.033);  // 假设~30fps
+          target_ = Target(*matched, t, 0.033);
           target_active_ = true;
         }
-        last_xyz_ = matched->xyz_in_gimbal;
 
-        // 计算 yaw/pitch
-        target_yaw_ = std::atan2(last_xyz_.y(), last_xyz_.x());
-        target_pitch_ = -std::atan2(last_xyz_.z(),
-                                     std::sqrt(last_xyz_.x() * last_xyz_.x()
-                                             + last_xyz_.y() * last_xyz_.y()));
-      } else {
-        // 跟踪中丢帧：EKF 预测
-        if (target_active_) {
-          target_.predict_only(t);
-          auto x = target_.ekf_x();
-          last_xyz_ = Eigen::Vector3d(x(0), x(2), x(4));
-          target_yaw_ = std::atan2(last_xyz_.y(), last_xyz_.x());
-          target_pitch_ = -std::atan2(last_xyz_.z(),
-                                       std::sqrt(last_xyz_.x() * last_xyz_.x()
-                                               + last_xyz_.y() * last_xyz_.y()));
+        // P 控制器: cmd = gimbal + Kp * delta_camera
+        // 直接使用原始 PnP 结果，避免 EKF 滞后
+        double dxz = std::sqrt(raw_xyz_.x() * raw_xyz_.x()
+                             + raw_xyz_.z() * raw_xyz_.z());
+        double delta_yaw   = std::atan2(raw_xyz_.x(), raw_xyz_.z());
+        double delta_pitch = std::atan2(-raw_xyz_.y(), dxz);
+
+        target_yaw_   = gimbal_yaw_   - kp_yaw_   * delta_yaw;
+        target_pitch_ = gimbal_pitch_ + kp_pitch_ * delta_pitch;
+
+        // 调试: 打印 PnP 原始值
+        static int pnp_log_skip = 0;
+        if (++pnp_log_skip % 15 == 0) {
+          tools::logger()->info("[PnP] raw_xyz=({:.3f},{:.3f},{:.3f})m "
+                                "delta=({:.1f},{:.1f})deg",
+                                raw_xyz_.x(), raw_xyz_.y(), raw_xyz_.z(),
+                                delta_yaw * 57.3, delta_pitch * 57.3);
         }
+      } else {
+        // 跟踪中丢帧: 保持最后指令不变（不做 EKF 预测）
       }
       break;
 
     case State::LOST:
-      // 丢失目标：保持最后位置 + 小幅扫描
-      if (target_active_) {
-        target_.predict_only(t);
-        auto x = target_.ekf_x();
-        last_xyz_ = Eigen::Vector3d(x(0), x(2), x(4));
-      }
-      target_yaw_ += search_direction_ * search_speed_ * 0.033;  // 约33ms一帧
-      if (std::abs(target_yaw_) > search_range_) {
-        search_direction_ *= -1.0;  // 反向扫描
-      }
+      // 丢失目标: 保持最后指令 + 小幅扫描
+      target_yaw_ += search_direction_ * search_speed_ * 0.033;
+      target_active_ = false;
+      raw_xyz_valid_ = false;
       break;
 
     case State::SEARCHING:
     default:
-      // 无目标，保持当前位置
       target_active_ = false;
+      raw_xyz_valid_ = false;
       break;
   }
 

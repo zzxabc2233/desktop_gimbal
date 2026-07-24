@@ -22,6 +22,25 @@ std::vector<cv::Point3f> centers_3d(const cv::Size & pattern_size, const float c
   return centers_3d;
 }
 
+/// 创建圆点检测器（适配标定板光照条件）
+cv::Ptr<cv::SimpleBlobDetector> create_blob_detector()
+{
+  cv::SimpleBlobDetector::Params params;
+  params.minThreshold = 5;
+  params.maxThreshold = 250;
+  params.thresholdStep = 5;
+  params.minArea = 50;
+  params.maxArea = 50000;
+  params.filterByArea = true;
+  params.filterByCircularity = true;
+  params.minCircularity = 0.5f;
+  params.filterByConvexity = true;
+  params.minConvexity = 0.7f;
+  params.filterByInertia = true;
+  params.minInertiaRatio = 0.3f;
+  return cv::SimpleBlobDetector::create(params);
+}
+
 void load(
   const std::string & input_folder, const std::string & config_path, cv::Size & img_size,
   std::vector<std::vector<cv::Point3f>> & obj_points,
@@ -34,6 +53,8 @@ void load(
   auto center_distance_mm = yaml["center_distance_mm"].as<double>();
   cv::Size pattern_size(pattern_cols, pattern_rows);
 
+  auto detector = create_blob_detector();
+
   for (int i = 1; true; i++) {
     // 读取图片
     auto img_path = fmt::format("{}/{}.jpg", input_folder, i);
@@ -45,7 +66,7 @@ void load(
 
     // 识别标定板
     std::vector<cv::Point2f> centers_2d;
-    auto success = cv::findCirclesGrid(img, pattern_size, centers_2d, cv::CALIB_CB_SYMMETRIC_GRID);
+    auto success = cv::findCirclesGrid(img, pattern_size, centers_2d, cv::CALIB_CB_SYMMETRIC_GRID, detector);
 
     // 显示识别结果
     auto drawing = img.clone();

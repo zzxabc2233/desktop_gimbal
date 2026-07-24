@@ -71,6 +71,9 @@ void Solver::solve(Receiver & receiver) const
   Eigen::Vector3d xyz_in_camera;
   cv::cv2eigen(tvec, xyz_in_camera);
 
+  // 存储原始相机坐标（闭环控制用）
+  receiver.xyz_in_camera = xyz_in_camera;
+
   // PnP 结果: 接收器在相机坐标系下的旋转
   cv::Mat rot_mat;
   cv::Rodrigues(rvec, rot_mat);

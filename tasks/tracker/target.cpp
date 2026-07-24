@@ -11,11 +11,11 @@ namespace tracker
 Target::Target(const Receiver & receiver, std::chrono::steady_clock::time_point t, double dt)
     : t_(t)
 {
-  // 状态: [x, vx, y, vy, z, vz]
+  // 状态: [x, vx, y, vy, z, vz] — 相机坐标系
   Eigen::VectorXd x0(6);
-  x0 << receiver.xyz_in_gimbal.x(), 0.0,
-        receiver.xyz_in_gimbal.y(), 0.0,
-        receiver.xyz_in_gimbal.z(), 0.0;
+  x0 << receiver.xyz_in_camera.x(), 0.0,
+        receiver.xyz_in_camera.y(), 0.0,
+        receiver.xyz_in_camera.z(), 0.0;
 
   // 初始协方差: 位置 ~0.01m², 速度 ~1.0 (m/s)²
   Eigen::MatrixXd P0 = Eigen::MatrixXd::Zero(6, 6);
@@ -24,14 +24,14 @@ Target::Target(const Receiver & receiver, std::chrono::steady_clock::time_point 
   // 过程噪声 (CV模型)
   Q_ = Eigen::MatrixXd::Identity(6, 6) * 0.01;
 
-  // 观测噪声
-  R_ = Eigen::MatrixXd::Identity(3, 3) * 0.001;  // 1mm²
+  // 观测噪声 — PnP 解算精度约 1~3cm
+  R_ = Eigen::MatrixXd::Identity(3, 3) * 0.01;  // 1cm²
 
   ekf_ = tools::ExtendedKalmanFilter(x0, P0);
-  filtered_xyz_ = receiver.xyz_in_gimbal;
+  filtered_xyz_ = receiver.xyz_in_camera;
 
   tools::logger()->info("[Target] Initialized at ({:.3f}, {:.3f}, {:.3f})",
-                        x0(0), x0(2), x0(4));
+                        x0(0), x0(1), x0(2));
 }
 
 void Target::predict(std::chrono::steady_clock::time_point t)
@@ -51,7 +51,7 @@ void Target::predict(std::chrono::steady_clock::time_point t)
 
 void Target::update(const Receiver & receiver)
 {
-  Eigen::Vector3d z = receiver.xyz_in_gimbal;
+  Eigen::Vector3d z = receiver.xyz_in_camera;
 
   // 观测矩阵: 直接观测位置
   Eigen::MatrixXd H = Eigen::MatrixXd::Zero(3, 6);

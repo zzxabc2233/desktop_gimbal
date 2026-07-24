@@ -36,8 +36,9 @@ struct Receiver
   ArmorType type = ArmorType::small;
 
   // ---- PnP 解算结果 ----
-  Eigen::Vector3d xyz_in_gimbal{Eigen::Vector3d::Zero()};   // 云台坐标系 (m)
-  Eigen::Vector3d ypr_in_gimbal{Eigen::Vector3d::Zero()};   // yaw/pitch/roll (rad)
+  Eigen::Vector3d xyz_in_camera{Eigen::Vector3d::Zero()};    // 相机坐标系 (m), 无外参变换
+  Eigen::Vector3d xyz_in_gimbal{Eigen::Vector3d::Zero()};    // 云台坐标系 (m)
+  Eigen::Vector3d ypr_in_gimbal{Eigen::Vector3d::Zero()};    // yaw/pitch/roll (rad)
 
   /// @brief 从 YOLO 输出构造激光接收器
   /// @param class_id 类别ID (0=red, 1=blue)

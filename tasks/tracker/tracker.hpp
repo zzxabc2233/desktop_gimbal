@@ -47,10 +47,16 @@ public:
   /// @brief 获取云台控制指令 (yaw, pitch 绝对目标角度, rad)
   Eigen::Vector2d gimbal_command() const;
 
+  /// @brief 设置云台当前姿态（用于闭环角度计算）
+  void set_gimbal_angles(double yaw, double pitch) {
+    gimbal_yaw_ = yaw;
+    gimbal_pitch_ = pitch;
+  }
+
   /// @brief 激光瞄准结果
   double target_yaw() const { return target_yaw_; }
   double target_pitch() const { return target_pitch_; }
-  Eigen::Vector3d target_xyz() const { return last_xyz_; }
+  Eigen::Vector3d target_xyz() const { return raw_xyz_; }
 
 private:
   Solver & solver_;
@@ -73,7 +79,17 @@ private:
   // 最后的瞄准信息
   double target_yaw_ = 0.0;
   double target_pitch_ = 0.0;
-  Eigen::Vector3d last_xyz_{Eigen::Vector3d::Zero()};
+  double gimbal_yaw_ = 0.0;
+  double gimbal_pitch_ = 0.0;
+
+  // 原始 PnP 结果（不经 EKF，用于角度计算避免滞后）
+  Eigen::Vector3d raw_xyz_{Eigen::Vector3d::Zero()};
+  bool raw_xyz_valid_ = false;
+
+  // P 控制器增益: cmd = gimbal + Kp * delta_camera
+  // Kp < 1 可避免一次性跳太过导致 STM32 PID 过冲
+  static constexpr double kp_yaw_ = 0.6;
+  static constexpr double kp_pitch_ = 0.6;
 
   // ---- 丢失后搜索 ----
   double search_yaw_offset_ = 0.0;
