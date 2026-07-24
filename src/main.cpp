@@ -9,12 +9,14 @@
 ///   L    开关激光
 ///   Space 暂停/恢复追踪
 
+#include <yaml-cpp/yaml.h>
+
 #include <chrono>
 #include <csignal>
 #include <iostream>
 #include <thread>
 
-#include "io/camera.hpp"
+#include "io/galaxy/galaxy.hpp"
 #include "io/gimbal.hpp"
 #include "tasks/tracker/detector.hpp"
 #include "tasks/tracker/laser.hpp"
@@ -45,12 +47,13 @@ int main(int argc, char ** argv)
   signal(SIGINT, signal_handler);
   signal(SIGTERM, signal_handler);
 
-  // 1. 相机
-  io::Camera camera(0, 1280, 720, 60);
-  if (!camera.open()) {
-    tools::logger()->error("Camera open failed!");
-    return 1;
-  }
+  // 1. 相机（大恒 Galaxy）— 从配置文件读取曝光/增益
+  auto config_yaml = YAML::LoadFile(config_path);
+  double exposure_ms = config_yaml["camera_exposure_ms"]
+    ? config_yaml["camera_exposure_ms"].as<double>() : 20.0;
+  double gain_db = config_yaml["camera_gain"]
+    ? config_yaml["camera_gain"].as<double>() : 20.0;
+  io::Galaxy camera(exposure_ms, gain_db, "");
 
   // 2. YOLO 检测器
   tracker::Detector detector("export/best.xml", 0.5f, 0.4f, 640);
@@ -88,7 +91,9 @@ int main(int argc, char ** argv)
     auto t_start = std::chrono::steady_clock::now();
 
     // --- 采集 ---
-    if (!camera.read(frame) || frame.empty()) {
+    std::chrono::steady_clock::time_point frame_ts;
+    camera.read(frame, frame_ts);
+    if (frame.empty()) {
       tools::logger()->warn("Frame read failed, retrying...");
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
       continue;
@@ -109,19 +114,32 @@ int main(int argc, char ** argv)
       gimbal.send_target(cmd.x(), cmd.y());
     }
 
-    // --- 激光控制 ---
-    if (laser_enabled && target && tracker.state() == tracker::Tracker::State::TRACKING) {
-      auto aim = laser.compute_aim_from_target(
-        *target, gimbal.state().yaw, gimbal.state().pitch);
-      laser.update_fire_decision(aim, *target, tracker.state_str());
-    }
+    // --- 激光控制 (disabled for debug) ---
+    // if (laser_enabled && target && tracker.state() == tracker::Tracker::State::TRACKING) {
+    //   tools::logger()->info("[Main] Entering laser block");
+    //   auto aim = laser.compute_aim_from_target(
+    //     *target, gimbal.state().yaw, gimbal.state().pitch);
+    //   laser.update_fire_decision(aim, *target, tracker.state_str());
+    // }
 
     // --- 可视化 ---
     // 画检测框
     for (const auto & receiver : receivers) {
-      cv::Scalar color = (receiver.color == tracker::Color::red)
-                           ? cv::Scalar(0, 0, 255)
-                           : cv::Scalar(255, 0, 0);
+      cv::Scalar color;
+      std::string color_name;
+      if (receiver.color == tracker::Color::red) {
+        color = cv::Scalar(0, 0, 255);
+        color_name = "RED";
+      } else if (receiver.color == tracker::Color::blue) {
+        color = cv::Scalar(255, 0, 0);
+        color_name = "BLUE";
+      } else if (receiver.color == tracker::Color::purple) {
+        color = cv::Scalar(255, 0, 255);
+        color_name = "PURPLE";
+      } else {  // black (CV fallback, 灭灯)
+        color = cv::Scalar(80, 80, 80);
+        color_name = "OFF";
+      }
       cv::rectangle(frame, receiver.box, color, 2);
 
       // 画4个关键点
@@ -130,8 +148,7 @@ int main(int argc, char ** argv)
       }
 
       // 信息
-      std::string info = cv::format("%s %.2f",
-        receiver.color == tracker::Color::red ? "RED" : "BLUE", receiver.confidence);
+      std::string info = cv::format("%s %.2f", color_name.c_str(), receiver.confidence);
       cv::putText(frame, info, cv::Point(receiver.box.x, receiver.box.y - 5),
                   cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 2);
     }

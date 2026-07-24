@@ -107,7 +107,14 @@ std::vector<Receiver> Detector::detect(const cv::Mat & bgr_img)
   auto output_tensor = infer_request.get_output_tensor();
   auto shape = output_tensor.get_shape();  // (1, 7, 8400)
 
-  return postprocess(output_tensor);
+  auto receivers = postprocess(output_tensor);
+
+  // ---- CV Fallback: YOLO 没检测到时用传统视觉查找暗色矩形 ----
+  if (receivers.empty() && use_cv_fallback_) {
+    receivers = cv_fallback_detect(bgr_img);
+  }
+
+  return receivers;
 }
 
 std::vector<Receiver> Detector::postprocess(const ov::Tensor & tensor)
@@ -177,6 +184,116 @@ std::vector<Receiver> Detector::postprocess(const ov::Tensor & tensor)
     receivers.emplace_back(class_ids[idx], confidences[idx], boxes[idx], keypoints);
   }
 
+  return receivers;
+}
+
+std::vector<Receiver> Detector::cv_fallback_detect(const cv::Mat & bgr_img)
+{
+  int img_area = bgr_img.cols * bgr_img.rows;
+
+  // ---- 辅助 lambda：对一张二值 mask 找轮廓，用凸性缺陷过滤，返回最佳匹配 ----
+  auto score_mask = [&](const cv::Mat & binary) -> std::tuple<double, std::vector<cv::Point>, cv::RotatedRect> {
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+    double best_score = 0;
+    std::vector<cv::Point> best_hull;
+    cv::RotatedRect best_rrect;
+
+    for (size_t i = 0; i < contours.size(); ++i) {
+      double area = cv::contourArea(contours[i]);
+      if (area < img_area * 0.003 || area > img_area * 0.8) continue;
+
+      std::vector<int> hull_idx;
+      cv::convexHull(contours[i], hull_idx, false);
+      if (hull_idx.size() < 3) continue;
+
+      std::vector<cv::Point> hull;
+      cv::convexHull(contours[i], hull);
+      if (cv::contourArea(hull) < 1.0) continue;
+
+      std::vector<cv::Vec4i> defects;
+      try { cv::convexityDefects(contours[i], hull_idx, defects); }
+      catch (...) { continue; }
+
+      int sig = 0;
+      for (const auto & d : defects) {
+        if (d[3] / 256.0f >= 2.0f) sig++;
+      }
+      if (sig < 1 || sig > 6) continue;
+
+      cv::RotatedRect rr = cv::minAreaRect(hull);
+      float rw = rr.size.width, rh = rr.size.height;
+      if (rw < 5 || rh < 5) continue;
+      float aspect = std::max(rw, rh) / std::min(rw, rh);
+      if (aspect < 1.05f || aspect > 2.5f) continue;
+
+      double score = area * (1.0 + sig * 0.3);
+      if (score > best_score) {
+        best_score = score;
+        best_hull = hull;
+        best_rrect = rr;
+      }
+    }
+    return {best_score, best_hull, best_rrect};
+  };
+
+  // ---- 策略1: 暗色区域（CLAHE + Otsu 反阈值） ----
+  cv::Mat gray, dark_mask;
+  cv::cvtColor(bgr_img, gray, cv::COLOR_BGR2GRAY);
+  cv::GaussianBlur(gray, gray, cv::Size(7, 7), 0);
+  cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+  clahe->apply(gray, gray);
+  cv::threshold(gray, dark_mask, 0, 255, cv::THRESH_BINARY_INV | cv::THRESH_OTSU);
+  cv::Mat k7 = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7));
+  cv::morphologyEx(dark_mask, dark_mask, cv::MORPH_CLOSE, k7, cv::Point(-1, -1), 2);
+
+  auto [dark_score, dark_hull, dark_rrect] = score_mask(dark_mask);
+
+  // ---- 策略2: 彩色区域（HSV 饱和度 + 明度过滤，抓任意颜色目标） ----
+  cv::Mat hsv, color_mask;
+  cv::cvtColor(bgr_img, hsv, cv::COLOR_BGR2HSV);
+  cv::inRange(hsv, cv::Scalar(0, 40, 30), cv::Scalar(180, 255, 255), color_mask);
+  cv::morphologyEx(color_mask, color_mask, cv::MORPH_CLOSE, k7, cv::Point(-1, -1), 2);
+
+  auto [color_score, color_hull, color_rrect] = score_mask(color_mask);
+
+  // ---- 选得分最高的 ----
+  double best_score;
+  std::vector<cv::Point> best_hull;
+  cv::RotatedRect best_rrect;
+
+  if (dark_score >= color_score && dark_score > 0) {
+    best_score = dark_score;
+    best_hull = dark_hull;
+    best_rrect = dark_rrect;
+  } else if (color_score > 0) {
+    best_score = color_score;
+    best_hull = color_hull;
+    best_rrect = color_rrect;
+  } else {
+    return {};
+  }
+
+  // ---- 构造 Receiver ----
+  cv::Point2f rrect_pts[4];
+  best_rrect.points(rrect_pts);
+
+  std::vector<cv::Point2f> corners(rrect_pts, rrect_pts + 4);
+  std::sort(corners.begin(), corners.end(),
+            [](const cv::Point2f & a, const cv::Point2f & b) { return a.y < b.y; });
+
+  cv::Point2f tl, tr, br, bl;
+  if (corners[0].x < corners[1].x) { tl = corners[0]; tr = corners[1]; }
+  else                             { tl = corners[1]; tr = corners[0]; }
+  if (corners[2].x < corners[3].x) { bl = corners[2]; br = corners[3]; }
+  else                             { bl = corners[3]; br = corners[2]; }
+
+  cv::Rect box = best_rrect.boundingRect();
+  std::vector<cv::Point2f> keypoints = {tl, tr, br, bl};
+
+  std::vector<Receiver> receivers;
+  receivers.emplace_back(3 /*class_id=black*/, 0.0f, box, keypoints);
   return receivers;
 }
 

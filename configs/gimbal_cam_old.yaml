@@ -1,0 +1,40 @@
+# =============================================================================
+# 桌面小云台视觉跟踪系统 — 配置文件
+# =============================================================================
+
+# ---- 相机内参 (2026-07-19 标定, 重投影误差 0.05px) ----
+camera_matrix: [1284.227, 0, 645.877, 0, 1285.080, 502.115, 0, 0, 1]
+distort_coeffs: [-0.21171, 0.15400, 0.00059, 0.000012, 0]
+
+# ---- 手眼标定外参 (Tsai 方法, 2026-07-22) ----
+# 相机相对云台的偏角: yaw=-2.37 pitch=1.04 roll=3.77 deg
+R_camera2gimbal: [0.0424126, 0.0153231, 0.998983, -0.996937, 0.0664055, 0.0413072, -0.065705, -0.997675, 0.0180926]
+t_camera2gimbal: [0.0315678, -0.00398972, 0.00871128]
+
+# ---- 摄像头设备 ----
+camera_device_id: 0
+camera_width: 1280
+camera_height: 720
+camera_fps: 60
+camera_exposure_ms: 20
+camera_gain: 20.0
+
+# ---- 云台串口 ----
+com_port: "/dev/ttyUSB0"
+gimbal_baudrate: 115200
+
+# ---- 追踪参数 ----
+tracker:
+  min_detect_confirm: 3     # 连续检测N帧后确认锁定
+  max_lost_frames: 30       # 连续丢帧>N进入LOST
+  max_lost_timeout: 90      # LOST持续>N帧回到SEARCHING
+
+# ---- 激光控制（可选，无串口则为虚拟模式）----
+# laser_com_port: "/dev/ttyUSB1"  # 激光独立串口（可选）
+laser_offset_x: 0.04    # 激光x偏移 (m), 前向为正
+laser_offset_y: 0.0     # y偏移, 左为正
+laser_offset_z: 0.02    # z偏移, 上为正
+laser_fire_tolerance: 2.0  # 瞄准容差 (degree)
+laser_min_distance: 0.5    # 最小有效距离 (m)
+laser_max_distance: 10.0   # 最大有效距离 (m)
+laser_cooldown_ms: 100     # 冷却时间 (ms)

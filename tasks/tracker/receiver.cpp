@@ -7,8 +7,14 @@ Receiver::Receiver(int class_id, float confidence, const cv::Rect & box,
              const std::vector<cv::Point2f> & keypoints)
     : class_id(class_id), confidence(confidence), box(box)
 {
-  // 颜色: class 0 = red, class 1 = blue
-  color = (class_id == 0) ? Color::red : Color::blue;
+  // 颜色: 与 data_merged.yaml 一致: 0=blue, 1=purple, 2=red, 3=black(CV fallback)
+  switch (class_id) {
+    case 0:  color = Color::blue;   break;
+    case 1:  color = Color::purple; break;
+    case 2:  color = Color::red;    break;
+    case 3:  color = Color::black;  break;
+    default: color = Color::blue;   break;
+  }
 
   // 关键点排序 (左上→右上→右下→左下)
   if (keypoints.size() == 4) {

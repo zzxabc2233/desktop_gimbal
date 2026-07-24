@@ -1,0 +1,8 @@
+# ---- 标定板参数 ----
+pattern_cols: 10
+pattern_rows: 7
+center_distance_mm: 15.9
+
+# ---- 相机内参 (来自 camera.yaml) ----
+camera_matrix: [1284.227, 0, 645.877, 0, 1285.080, 502.115, 0, 0, 1]
+distort_coeffs: [-0.21171, 0.15400, 0.00059, 0.000012, 0]

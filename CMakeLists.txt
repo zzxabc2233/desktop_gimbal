@@ -46,6 +46,7 @@ add_subdirectory(tasks/tracker)
 # ---- 主程序 ----
 add_executable(desktop_gimbal src/main.cpp)
 
+target_link_directories(desktop_gimbal PRIVATE io/galaxy/lib/x86_64)
 target_link_libraries(desktop_gimbal
   ${OpenCV_LIBS}
   fmt::fmt
@@ -53,6 +54,7 @@ target_link_libraries(desktop_gimbal
   tracker_lib
   io_lib
   tools_lib
+  gxiapi
 )
 
 # ---- 标定工具 (可选) ----
@@ -61,14 +63,15 @@ if(BUILD_CALIBRATION)
   add_executable(calibrate_camera calibration/calibrate_camera.cpp)
   target_link_libraries(calibrate_camera ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib)
 
-  add_executable(capture calibration/capture.cpp)
-  target_link_libraries(capture ${OpenCV_LIBS} fmt::fmt tools_lib io_lib)
+  # 拍照：只用相机（相机内参标定）
+  add_executable(simple_capture calibration/simple_capture.cpp)
+  target_link_directories(simple_capture PRIVATE io/galaxy/lib/x86_64)
+  target_link_libraries(simple_capture ${OpenCV_LIBS} fmt::fmt tools_lib io_lib gxiapi yaml-cpp)
 
-  add_executable(usb_capture calibration/usb_capture.cpp)
-  target_link_libraries(usb_capture ${OpenCV_LIBS} fmt::fmt)
-
+  # 拍照：相机 + 云台四元数（手眼标定）
   add_executable(capture_gimbal calibration/capture_gimbal.cpp)
-  target_link_libraries(capture_gimbal ${OpenCV_LIBS} fmt::fmt tools_lib io_lib)
+  target_link_directories(capture_gimbal PRIVATE io/galaxy/lib/x86_64)
+  target_link_libraries(capture_gimbal ${OpenCV_LIBS} fmt::fmt tools_lib io_lib gxiapi yaml-cpp)
 
   add_executable(calibrate_handeye_gimbal calibration/calibrate_handeye_gimbal.cpp)
   target_link_libraries(calibrate_handeye_gimbal ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib)
@@ -84,5 +87,9 @@ target_link_libraries(test_detect ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib ser
 
 # ---- 云台串口测试 ----
 add_executable(test_gimbal src/test_gimbal.cpp)
-target_link_directories(test_gimbal PRIVATE io/galaxy/lib/x86_64)
-target_link_libraries(test_gimbal ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib serial io_lib gxiapi)
+target_link_libraries(test_gimbal ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib serial)
+
+# gimbal 类版测试
+add_executable(test_gclass src/test_gimbal_class.cpp)
+target_link_directories(test_gclass PRIVATE io/galaxy/lib/x86_64)
+target_link_libraries(test_gclass ${OpenCV_LIBS} fmt::fmt yaml-cpp tools_lib serial io_lib gxiapi)

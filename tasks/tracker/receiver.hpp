@@ -9,9 +9,9 @@
 namespace tracker
 {
 
-/// @brief 敌方颜色
-enum class Color { red, blue };
-const std::vector<std::string> COLOR_NAMES = {"red", "blue"};
+/// @brief 目标颜色（红方/蓝方/被击中的紫色/灭灯黑色）
+enum class Color { red, blue, purple, black };
+const std::vector<std::string> COLOR_NAMES = {"red", "blue", "purple", "black"};
 
 /// @brief 激光接收器类型
 enum class ArmorType { big, small };

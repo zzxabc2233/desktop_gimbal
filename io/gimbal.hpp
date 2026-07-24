@@ -45,6 +45,7 @@ struct GimbalState
   float pitch = 0, pitch_vel = 0;
   float bullet_speed = 0;
   uint16_t bullet_count = 0;
+  Eigen::Quaterniond quat{Eigen::Quaterniond::Identity()};
 };
 
 class Gimbal

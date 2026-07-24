@@ -5,6 +5,8 @@
 ///   ./build/test_detect --video test.mp4 --model export/best.onnx
 ///   ./build/test_detect --camera 0 --model export/best.onnx     (USB相机)
 ///   ./build/test_detect --galaxy --model export/best.onnx       (大恒相机)
+///   ./build/test_detect --galaxy --cv                            (大恒相机 + CV fallback 灭灯检测)
+///   ./build/test_detect --galaxy --cv --exposure 20 --gain 20    (调高曝光/增益，画面更亮)
 ///   ./build/test_detect --image test.jpg --model export/best.onnx
 ///
 /// 键盘:
@@ -26,6 +28,9 @@ int main(int argc, char ** argv)
   std::string video_path, image_path;
   int camera_id = -1;
   bool use_galaxy = false;
+  bool use_cv_fallback = false;
+  double exposure_ms = 20.0;
+  double gain_db = 20.0;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -34,6 +39,9 @@ int main(int argc, char ** argv)
     else if (arg == "--camera" && i + 1 < argc) camera_id = std::stoi(argv[++i]);
     else if (arg == "--galaxy") use_galaxy = true;
     else if (arg == "--image" && i + 1 < argc) image_path = argv[++i];
+    else if (arg == "--cv") use_cv_fallback = true;
+    else if (arg == "--exposure" && i + 1 < argc) exposure_ms = std::stod(argv[++i]);
+    else if (arg == "--gain" && i + 1 < argc) gain_db = std::stod(argv[++i]);
   }
 
   cv::VideoCapture cap;
@@ -47,7 +55,7 @@ int main(int argc, char ** argv)
     is_image = true;
   } else if (use_galaxy) {
     try {
-      galaxy_camera = std::make_unique<io::Galaxy>(2.0, 10.0, "");
+      galaxy_camera = std::make_unique<io::Galaxy>(exposure_ms, gain_db, "");
     } catch (const std::exception & e) {
       std::cerr << "Galaxy camera init failed: " << e.what() << std::endl;
       return 1;
@@ -75,6 +83,12 @@ int main(int argc, char ** argv)
     return 1;
   }
   std::cout << "[Test] Model loaded: " << model_path << std::endl;
+
+  if (use_cv_fallback) {
+    detector.set_cv_fallback(true);
+    std::cout << "[Test] CV fallback ENABLED (will detect dark rectangles when YOLO fails)"
+              << std::endl;
+  }
 
   tracker::Color enemy_color = tracker::Color::red;
 
@@ -104,12 +118,23 @@ int main(int argc, char ** argv)
 
     for (const auto & receiver : receivers) {
       cv::Scalar color_box, color_text;
+      std::string color_name;
       if (receiver.color == tracker::Color::red) {
         color_box = cv::Scalar(0, 0, 255);
         color_text = cv::Scalar(0, 0, 255);
-      } else {
+        color_name = "RED";
+      } else if (receiver.color == tracker::Color::blue) {
         color_box = cv::Scalar(255, 0, 0);
         color_text = cv::Scalar(255, 0, 0);
+        color_name = "BLUE";
+      } else if (receiver.color == tracker::Color::purple) {
+        color_box = cv::Scalar(255, 0, 255);
+        color_text = cv::Scalar(255, 0, 255);
+        color_name = "PURPLE";
+      } else {  // black (CV fallback, 灭灯)
+        color_box = cv::Scalar(80, 80, 80);
+        color_text = cv::Scalar(180, 180, 180);
+        color_name = "OFF";
       }
 
       if (receiver.color == enemy_color) {
@@ -124,8 +149,7 @@ int main(int argc, char ** argv)
 
       cv::circle(frame, receiver.center, 5, cv::Scalar(0, 255, 0), -1);
 
-      std::string info = cv::format("%s %.2f",
-        receiver.color == tracker::Color::red ? "RED" : "BLUE", receiver.confidence);
+      std::string info = cv::format("%s %.2f", color_name.c_str(), receiver.confidence);
       cv::putText(frame, info, cv::Point(receiver.box.x, receiver.box.y - 5),
                   cv::FONT_HERSHEY_SIMPLEX, 0.6, color_text, 2);
     }

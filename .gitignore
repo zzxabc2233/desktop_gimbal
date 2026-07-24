@@ -26,6 +26,7 @@ logs/
 # CMake 缓存
 CMakeCache.txt
 CMakeFiles/
+compile_commands.json
 
 # 编译中间产物
 *.o
@@ -37,3 +38,7 @@ io/serial/*.a
 
 # 大疆相机 SDK（第三方，太大）
 io/galaxy/
+
+# 标定照片（太多，不上传）
+assets/calib_images/
+assets/img_handeye/

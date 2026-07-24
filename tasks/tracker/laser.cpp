@@ -108,6 +108,8 @@ LaserAimResult LaserController::compute_aim_from_target(
 
   // EKF 状态: [x, vx, y, vy, z, vz]
   Eigen::VectorXd x = target.ekf_x();
+  if (x.size() < 6) return result;  // EKF 未初始化或状态异常
+
   Eigen::Vector3d xyz_world(x(0), x(2), x(4));
   Eigen::Vector3d xyz_from_laser = xyz_world - t_laser2gimbal_;
 
@@ -209,6 +211,8 @@ void LaserController::send_serial_command(bool enable)
 void LaserController::draw_aim_point(
   cv::Mat & img, const LaserAimResult & aim, const Receiver & receiver) const
 {
+  if (receiver.points.size() < 4) return;  // 无有效检测时跳过绘制
+
   cv::Point2f center_img = receiver.center;
   cv::Scalar color = firing_ ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 165, 255);
   int thickness = firing_ ? 3 : 2;

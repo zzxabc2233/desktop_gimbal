@@ -32,6 +32,12 @@ public:
   /// @brief 是否成功加载模型
   bool is_loaded() const { return loaded_; }
 
+  /// @brief 启用/禁用 CV fallback（YOLO 无检测时用传统视觉查找暗色矩形）
+  void set_cv_fallback(bool enable) { use_cv_fallback_ = enable; }
+
+  /// @brief 是否启用了 CV fallback
+  bool cv_fallback_enabled() const { return use_cv_fallback_; }
+
 private:
   ov::CompiledModel compiled_model_;
   float conf_threshold_;
@@ -46,6 +52,11 @@ private:
 
   cv::Mat preprocess(const cv::Mat & img);
   std::vector<Receiver> postprocess(const ov::Tensor & tensor);
+
+  /// @brief CV fallback: 用传统视觉检测暗色矩形板（灭灯状态）
+  std::vector<Receiver> cv_fallback_detect(const cv::Mat & bgr_img);
+
+  bool use_cv_fallback_ = false;
 };
 
 }  // namespace tracker

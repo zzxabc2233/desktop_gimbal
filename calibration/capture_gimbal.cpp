@@ -4,8 +4,8 @@
 #include <fstream>
 #include <opencv2/opencv.hpp>
 
-#include "io/camera.hpp"
-#include "io/gimbal/gimbal.hpp"
+#include "io/galaxy/galaxy.hpp"
+#include "io/gimbal.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -13,7 +13,7 @@
 const std::string keys =
   "{help h usage ?  |                          | 输出命令行参数说明}"
   "{@config-path c  | configs/calibration.yaml | yaml配置文件路径 }"
-  "{output-folder o | assets/img_with_q        | 输出文件夹路径   }";
+  "{output-folder o | assets/img_handeye        | 输出文件夹路径   }";
 
 void write_q(const std::string & q_path, const Eigen::Quaterniond & q)
 {
@@ -28,14 +28,14 @@ void capture_loop(
   const std::string & config_path, const std::string & output_folder)
 {
   io::Gimbal gimbal(config_path);
-  io::Camera camera(config_path);
+  io::Galaxy camera(2.0, 10.0, "");
   cv::Mat img;
   std::chrono::steady_clock::time_point timestamp;
 
   int count = 0;
   while (true) {
     camera.read(img, timestamp);
-    Eigen::Quaterniond q = gimbal.latest_q();  // 直接用最新四元数，无插值延迟
+    auto q = gimbal.state().quat;
 
     // 在图像上显示欧拉角
     auto display = img.clone();

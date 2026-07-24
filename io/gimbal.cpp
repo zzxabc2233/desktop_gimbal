@@ -84,29 +84,20 @@ void Gimbal::send(bool control, bool fire,
                   float yaw, float yaw_vel, float yaw_acc,
                   float pitch, float pitch_vel, float pitch_acc)
 {
-  auto gs = state();
-
-  // 弧度 → 度，计算相对增量（度）
-  float dyaw_deg   = (yaw   - gs.yaw)      * kRad2Deg;
-  float dpitch_deg = (pitch - gs.pitch)     * kRad2Deg;
-  float yaw_vel_deg   = yaw_vel   * kRad2Deg;
-  float yaw_acc_deg   = yaw_acc   * kRad2Deg;
-  float pitch_vel_deg = pitch_vel * kRad2Deg;
-  float pitch_acc_deg = pitch_acc * kRad2Deg;
-
-  if (!control) {
-    dyaw_deg   = 0;
-    dpitch_deg = 0;
-  }
-
+  // 弧度 → 度, 发送绝对目标角度 (STM32 直接当目标值用)
   VisionToGimbal pkt;
   pkt.mode      = control ? (fire ? 2 : 1) : 0;
-  pkt.yaw       = dyaw_deg;
-  pkt.yaw_vel   = yaw_vel_deg;
-  pkt.yaw_acc   = yaw_acc_deg;
-  pkt.pitch     = dpitch_deg;
-  pkt.pitch_vel = pitch_vel_deg;
-  pkt.pitch_acc = pitch_acc_deg;
+  pkt.yaw       = yaw        * kRad2Deg;
+  pkt.yaw_vel   = yaw_vel    * kRad2Deg;
+  pkt.yaw_acc   = yaw_acc    * kRad2Deg;
+  pkt.pitch     = pitch      * kRad2Deg;
+  pkt.pitch_vel = pitch_vel  * kRad2Deg;
+  pkt.pitch_acc = pitch_acc  * kRad2Deg;
+
+  if (!control) {
+    pkt.yaw   = 0;
+    pkt.pitch = 0;
+  }
 
   tx_queue_.push(pkt);
 }
@@ -125,6 +116,16 @@ void Gimbal::tx_thread_func()
 
     std::lock_guard<std::mutex> lock(serial_mutex_);
     try {
+      {
+        static int cnt = 0;
+        if (++cnt <= 3) {
+          char hex[128]; int p = 0;
+          auto * b = reinterpret_cast<const uint8_t *>(&newest);
+          for (size_t i = 0; i < sizeof(newest); ++i)
+            p += snprintf(hex + p, sizeof(hex) - p, "%02X ", b[i]);
+          tools::logger()->info("[Gimbal] TX({}B): {}", sizeof(newest), hex);
+        }
+      }
       serial_.write(reinterpret_cast<uint8_t *>(&newest), sizeof(newest));
     } catch (const std::exception & e) {
       tools::logger()->warn("[Gimbal] TX error: {}", e.what());
@@ -202,6 +203,7 @@ void Gimbal::rx_thread_func()
       state_.pitch_vel = pitch_vel_rad;
       state_.bullet_speed = rx_data_.bullet_speed;
       state_.bullet_count = rx_data_.bullet_count;
+      state_.quat      = q;
 
       switch (rx_data_.mode) {
         case 0: mode_ = GimbalMode::IDLE; break;

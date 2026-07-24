@@ -44,7 +44,7 @@ public:
   const Target * track(const std::vector<Receiver> & receivers,
                        std::chrono::steady_clock::time_point t);
 
-  /// @brief 获取云台控制指令 (yaw, pitch 增量, rad)
+  /// @brief 获取云台控制指令 (yaw, pitch 绝对目标角度, rad)
   Eigen::Vector2d gimbal_command() const;
 
   /// @brief 激光瞄准结果

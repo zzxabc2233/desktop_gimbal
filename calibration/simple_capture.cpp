@@ -1,7 +1,7 @@
 #include <fmt/core.h>
 #include <filesystem>
 #include <opencv2/opencv.hpp>
-#include "io/camera.hpp"
+#include "io/galaxy/galaxy.hpp"
 #include "tools/logger.hpp"
 
 const std::string keys =
@@ -21,7 +21,7 @@ int main(int argc, char * argv[])
 
   std::filesystem::create_directory(output_folder);
 
-  io::Camera camera(config_path);
+  io::Galaxy camera(2.0, 10.0, "");
   cv::Mat img;
   std::chrono::steady_clock::time_point timestamp;
   int count = 0;
